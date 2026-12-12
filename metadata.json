@@ -1,0 +1,6 @@
+{
+  "name": "MedPsychic",
+  "description": "A 16-bit retro hospital LAN multiplayer Anki flashcard study game with pot-tag trading and anonymous peer grading.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

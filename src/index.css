@@ -1,0 +1,106 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-ward: #0d1b22;
+    --surface-panel: #152832;
+    --surface-elevated: #1e3744;
+    --surface-chart: #f4f7f5;
+    --border-pixel: #2f5668;
+    --accent-emerald: #10b981;
+    --accent-amber: #f59e0b;
+    --accent-coral: #ef4444;
+    --text-primary: #eef6f4;
+    --text-muted: #93b3be;
+  }
+
+  body {
+    background-color: var(--bg-ward);
+    color: var(--text-primary);
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+}
+
+.font-arcade {
+  font-family: 'Silkscreen', monospace;
+  letter-spacing: 0.02em;
+}
+
+.font-mono-tabular {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 16-bit SNES Hospital Pixel Bevel Surfaces */
+.pixel-panel {
+  background-color: var(--surface-panel);
+  border: 2px solid var(--border-pixel);
+  box-shadow:
+    inset 0 2px 0 0 rgba(255, 255, 255, 0.08),
+    inset 0 -3px 0 0 rgba(0, 0, 0, 0.35),
+    0 6px 0 0 #071015;
+}
+
+.pixel-panel-elevated {
+  background-color: var(--surface-elevated);
+  border: 2px solid #3c6c82;
+  box-shadow:
+    inset 0 2px 0 0 rgba(255, 255, 255, 0.12),
+    inset 0 -3px 0 0 rgba(0, 0, 0, 0.35),
+    0 4px 0 0 #071015;
+}
+
+.pixel-chart-paper {
+  background-color: var(--surface-chart);
+  color: #112229;
+  border: 2px solid #9db7b0;
+  box-shadow:
+    inset 0 2px 0 0 #ffffff,
+    inset 0 -4px 0 0 #d5e0dc,
+    0 6px 0 0 #071015;
+}
+
+.pixel-btn {
+  border: 2px solid currentColor;
+  box-shadow:
+    inset 0 2px 0 0 rgba(255, 255, 255, 0.25),
+    inset 0 -3px 0 0 rgba(0, 0, 0, 0.28),
+    0 4px 0 0 #061015;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), filter 120ms ease;
+}
+
+.pixel-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.pixel-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 0 0 rgba(0, 0, 0, 0.2),
+    0 1px 0 0 #061015;
+}
+
+/* Subtle CRT Monitor Scanline Overlay */
+.crt-scanlines {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0) 0px,
+    rgba(255, 255, 255, 0) 2px,
+    rgba(0, 0, 0, 0.14) 3px,
+    rgba(0, 0, 0, 0.14) 4px
+  );
+  pointer-events: none;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pixel-btn {
+    transition: none;
+  }
+}
