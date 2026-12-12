@@ -14,7 +14,10 @@ export function useMedPsychicSocket() {
   const [roomState, setRoomState] = useState<RoomStateView | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const transportRef = useRef<'ws' | 'sse' | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const sseRef = useRef<EventSource | null>(null);
+  const sseClientIdRef = useRef<string | null>(null);
   const pendingQueueRef = useRef<ClientMessage[]>([]);
   const intentionalCloseRef = useRef(false);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -49,25 +52,168 @@ export function useMedPsychicSocket() {
     }
   }, []);
 
-  const sendMessage = useCallback((msg: ClientMessage) => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(msg));
-    } else {
-      pendingQueueRef.current.push(msg);
+  const handleIncomingServerMsg = useCallback(
+    (msg: ServerMessage) => {
+      if (msg.type === 'session:joined') {
+        saveSession({
+          roomCode: msg.roomCode,
+          playerId: msg.playerId,
+          reconnectToken: msg.reconnectToken,
+        });
+      } else if (msg.type === 'room:state') {
+        setRoomState(msg.state);
+        setErrorMessage(null);
+      } else if (msg.type === 'room:error') {
+        setErrorMessage(msg.message);
+      } else if (msg.type === 'room:closed') {
+        clearSavedSession();
+        setRoomState(null);
+        setErrorMessage(msg.reason);
+      }
+    },
+    [clearSavedSession, saveSession]
+  );
+
+  const flushQueueViaHttp = useCallback(async (clientId: string) => {
+    while (pendingQueueRef.current.length > 0) {
+      const next = pendingQueueRef.current.shift();
+      if (!next) continue;
+      await fetch('/api/client/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId, message: next }),
+      }).catch(() => {});
     }
   }, []);
+
+  const sendMessage = useCallback(
+    (msg: ClientMessage) => {
+      if (
+        transportRef.current === 'ws' &&
+        wsRef.current &&
+        wsRef.current.readyState === WebSocket.OPEN
+      ) {
+        wsRef.current.send(JSON.stringify(msg));
+        return;
+      }
+
+      if (transportRef.current === 'sse' && sseClientIdRef.current) {
+        const clientId = sseClientIdRef.current;
+        fetch('/api/client/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clientId, message: msg }),
+        }).catch(() => {
+          pendingQueueRef.current.push(msg);
+        });
+        return;
+      }
+
+      pendingQueueRef.current.push(msg);
+    },
+    []
+  );
 
   useEffect(() => {
     intentionalCloseRef.current = false;
 
-    const connect = () => {
+    const connectSseFallback = async () => {
+      if (intentionalCloseRef.current) return;
+      if (wsRef.current) {
+        try {
+          wsRef.current.close();
+        } catch {
+          // Ignore
+        }
+        wsRef.current = null;
+      }
+
+      try {
+        const res = await fetch('/api/client/connect', { method: 'POST' });
+        if (!res.ok) throw new Error('HTTP relay unavailable');
+        const { clientId } = (await res.json()) as { clientId: string };
+        if (intentionalCloseRef.current) return;
+
+        sseClientIdRef.current = clientId;
+        const es = new EventSource(`/api/client/events?clientId=${encodeURIComponent(clientId)}`);
+        sseRef.current = es;
+
+        es.onopen = () => {
+          transportRef.current = 'sse';
+          setConnected(true);
+          setErrorMessage(null);
+
+          const saved = readSavedSession();
+          if (saved && pendingQueueRef.current.length === 0) {
+            pendingQueueRef.current.push({
+              type: 'room:rejoin',
+              roomCode: saved.roomCode,
+              playerId: saved.playerId,
+              reconnectToken: saved.reconnectToken,
+            });
+          }
+          flushQueueViaHttp(clientId);
+        };
+
+        es.onmessage = (event) => {
+          try {
+            const parsed = JSON.parse(event.data) as ServerMessage;
+            handleIncomingServerMsg(parsed);
+          } catch {
+            // Ignore malformed frame
+          }
+        };
+
+        es.onerror = () => {
+          if (intentionalCloseRef.current) return;
+          setConnected(false);
+          es.close();
+          sseRef.current = null;
+          sseClientIdRef.current = null;
+          transportRef.current = null;
+          reconnectTimerRef.current = setTimeout(connectPrimary, 1500);
+        };
+      } catch {
+        setConnected(false);
+        if (!intentionalCloseRef.current) {
+          reconnectTimerRef.current = setTimeout(connectPrimary, 1500);
+        }
+      }
+    };
+
+    const connectPrimary = () => {
+      if (intentionalCloseRef.current) return;
+
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${protocol}//${window.location.host}/ws`;
-      const ws = new WebSocket(wsUrl);
+
+      let wsOpened = false;
+      let fellBack = false;
+
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch {
+        connectSseFallback();
+        return;
+      }
       wsRef.current = ws;
 
+      const fallbackTimeout = setTimeout(() => {
+        if (!wsOpened && !fellBack && !intentionalCloseRef.current) {
+          fellBack = true;
+          connectSseFallback();
+        }
+      }, 1200);
+
       ws.onopen = () => {
+        if (fellBack) {
+          ws.close();
+          return;
+        }
+        wsOpened = true;
+        clearTimeout(fallbackTimeout);
+        transportRef.current = 'ws';
         setConnected(true);
         setErrorMessage(null);
 
@@ -92,43 +238,45 @@ export function useMedPsychicSocket() {
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data) as ServerMessage;
-          if (msg.type === 'session:joined') {
-            saveSession({
-              roomCode: msg.roomCode,
-              playerId: msg.playerId,
-              reconnectToken: msg.reconnectToken,
-            });
-          } else if (msg.type === 'room:state') {
-            setRoomState(msg.state);
-            setErrorMessage(null);
-          } else if (msg.type === 'room:error') {
-            setErrorMessage(msg.message);
-          } else if (msg.type === 'room:closed') {
-            clearSavedSession();
-            setRoomState(null);
-            setErrorMessage(msg.reason);
-          }
+          handleIncomingServerMsg(msg);
         } catch {
           // Ignore malformed frame
         }
       };
 
-      ws.onclose = () => {
-        setConnected(false);
-        if (!intentionalCloseRef.current) {
-          reconnectTimerRef.current = setTimeout(connect, 1500);
+      ws.onerror = () => {
+        if (!wsOpened && !fellBack && !intentionalCloseRef.current) {
+          fellBack = true;
+          clearTimeout(fallbackTimeout);
+          connectSseFallback();
         }
+      };
+
+      ws.onclose = () => {
+        clearTimeout(fallbackTimeout);
+        if (fellBack || intentionalCloseRef.current) return;
+
+        if (!wsOpened) {
+          fellBack = true;
+          connectSseFallback();
+          return;
+        }
+
+        setConnected(false);
+        transportRef.current = null;
+        reconnectTimerRef.current = setTimeout(connectPrimary, 1500);
       };
     };
 
-    connect();
+    connectPrimary();
 
     return () => {
       intentionalCloseRef.current = true;
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       if (wsRef.current) wsRef.current.close();
+      if (sseRef.current) sseRef.current.close();
     };
-  }, [clearSavedSession, readSavedSession, saveSession]);
+  }, [flushQueueViaHttp, handleIncomingServerMsg, readSavedSession]);
 
   const leaveRoom = useCallback(() => {
     clearSavedSession();

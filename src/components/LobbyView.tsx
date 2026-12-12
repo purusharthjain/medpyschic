@@ -1,5 +1,15 @@
-import { useRef, useState, type ChangeEvent } from 'react';
-import { Copy, Check, Upload, Play, Users, FileArchive, AlertTriangle } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import {
+  Copy,
+  Check,
+  Upload,
+  Play,
+  Users,
+  FileArchive,
+  AlertTriangle,
+  Wifi,
+} from 'lucide-react';
+import QRCode from 'qrcode';
 import type { RoomConfig, RoomStateView, DeckPayload } from '../shared/types';
 import { parseApkgFile } from '../utils/apkgParser';
 import { DoctorAvatar } from './DoctorAvatar';
@@ -24,12 +34,44 @@ export function LobbyView({
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
+  const [selectedLanBase, setSelectedLanBase] = useState<string | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const shareUrl =
-    lanUrls.length > 0
-      ? `${lanUrls[0]}/?room=${roomCode}`
-      : `${window.location.origin}/?room=${roomCode}`;
+  const hostname = window.location.hostname;
+  const isLoopback = hostname === 'localhost' || hostname === '127.0.0.1';
+
+  // Only swap localhost -> real Wi-Fi LAN IP when running locally; otherwise use current origin
+  const defaultBaseUrl =
+    isLoopback && lanUrls.length > 0 ? lanUrls[0] : window.location.origin;
+
+  const activeBaseUrl =
+    selectedLanBase && lanUrls.includes(selectedLanBase)
+      ? selectedLanBase
+      : defaultBaseUrl;
+
+  const shareUrl = `${activeBaseUrl}/?room=${roomCode}`;
+
+  useEffect(() => {
+    let cancelled = false;
+    QRCode.toDataURL(shareUrl, {
+      width: 160,
+      margin: 1,
+      color: {
+        dark: '#0d1b22',
+        light: '#f4f7f5',
+      },
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shareUrl]);
 
   const handleCopyShareLink = async () => {
     soundFx.playClick();
@@ -81,11 +123,15 @@ export function LobbyView({
         </div>
       )}
 
-      {/* Room Banner & LAN Invite Strip */}
+      {/* Room Banner & Same-Wi-Fi Join Strip + QR Code */}
       <section className="pixel-panel mb-6 p-5 sm:p-6">
-        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div>
-            <p className="text-xs font-semibold text-[#93b3be]">Local LAN Ward Room Code</p>
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#93b3be]">
+              <Wifi className="h-3.5 w-3.5 text-[#10b981]" />
+              <span>Same-Wi-Fi Room Code</span>
+            </div>
+
             <div className="mt-1 flex flex-wrap items-baseline gap-4">
               <span className="font-arcade text-3xl sm:text-4xl tracking-widest text-[#f59e0b]">
                 {roomCode}
@@ -94,37 +140,73 @@ export function LobbyView({
                 {players.length} / 6 Doctors Joined
               </span>
             </div>
-          </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="border-2 border-[#274654] bg-[#0b171e] px-3.5 py-2 font-mono-tabular text-xs text-[#b4cdd6] truncate max-w-xs sm:max-w-sm">
-              {shareUrl}
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="border-2 border-[#274654] bg-[#0b171e] px-3.5 py-2 font-mono-tabular text-xs text-[#b4cdd6] truncate max-w-md">
+                {shareUrl}
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyShareLink}
+                className="pixel-btn inline-flex items-center justify-center gap-2 bg-[#1e3744] px-4 py-2 text-xs font-semibold text-[#eef6f4] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {copiedUrl ? (
+                  <>
+                    <Check className="h-4 w-4 text-[#10b981]" />
+                    <span>Copied Link</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-4 w-4 text-[#38bdf8]" />
+                    <span>Copy Join Link</span>
+                  </>
+                )}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={handleCopyShareLink}
-              className="pixel-btn inline-flex items-center justify-center gap-2 bg-[#1e3744] px-4 py-2 text-xs font-semibold text-[#eef6f4] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {copiedUrl ? (
-                <>
-                  <Check className="h-4 w-4 text-[#10b981]" />
-                  <span>Copied Link</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-4 w-4 text-[#38bdf8]" />
-                  <span>Copy LAN Link</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
 
-        {lanUrls.length > 1 && (
-          <p className="mt-3 text-xs text-[#93b3be] font-mono-tabular">
-            Other LAN interfaces: {lanUrls.slice(1).map((u) => `${u}/?room=${roomCode}`).join(' · ')}
-          </p>
-        )}
+            {isLoopback && lanUrls.length > 1 && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[#93b3be]">
+                <span>Wi-Fi Adapter:</span>
+                {lanUrls.map((url) => (
+                  <button
+                    key={url}
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      setSelectedLanBase(url);
+                    }}
+                    className={`border px-2 py-0.5 font-mono-tabular text-xs cursor-pointer ${
+                      activeBaseUrl === url
+                        ? 'border-[#10b981] bg-[#14302d] text-[#eef6f4]'
+                        : 'border-[#274654] bg-[#0b171e] text-[#93b3be] hover:text-[#eef6f4]'
+                    }`}
+                  >
+                    {url.replace(/^https?:\/\//, '')}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <p className="mt-2.5 text-xs text-[#93b3be]">
+              Have teammates on the same Wi-Fi scan the QR code or open the join link and enter{' '}
+              <span className="font-mono-tabular font-semibold text-[#f59e0b]">{roomCode}</span>.
+            </p>
+          </div>
+
+          {qrDataUrl && (
+            <div className="flex shrink-0 flex-col items-center border-2 border-[#2f5668] bg-[#f4f7f5] p-2.5 self-start lg:self-center">
+              <img
+                src={qrDataUrl}
+                alt={`QR code to join MedPsychic room ${roomCode}`}
+                referrerPolicy="no-referrer"
+                className="h-28 w-28 sm:h-32 sm:w-32 pixelated"
+              />
+              <span className="mt-1 font-mono-tabular text-[11px] font-bold text-[#0d1b22]">
+                Scan To Join
+              </span>
+            </div>
+          )}
+        </div>
       </section>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-stretch">
@@ -151,7 +233,7 @@ export function LobbyView({
                       className="flex items-center gap-3 border-2 border-dashed border-[#244250] bg-[#0e1d24] px-3.5 py-2.5 text-xs text-[#5d808f]"
                     >
                       <div className="h-10 w-10 border border-[#244250] bg-[#0a1419]" />
-                      <span>Open Bay {slotIdx + 1} — Waiting for LAN player...</span>
+                      <span>Open Bay {slotIdx + 1} — Waiting for player...</span>
                     </div>
                   );
                 }
@@ -185,7 +267,7 @@ export function LobbyView({
           </div>
 
           <p className="mt-4 text-xs text-[#93b3be]">
-            No sign-in needed. Anyone on the same Wi-Fi can open the link and enter room{' '}
+            No sign-in needed. Devices on the same network join directly with room code{' '}
             <span className="font-mono-tabular font-semibold text-[#f59e0b]">{roomCode}</span>.
           </p>
         </section>
@@ -204,7 +286,6 @@ export function LobbyView({
               </span>
             </div>
 
-            {/* Host Config Controls (or read-only summary for joiners) */}
             {me.isHost ? (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
@@ -284,7 +365,6 @@ export function LobbyView({
               </div>
             )}
 
-            {/* Anki .apkg Upload Box */}
             {me.isHost && (
               <div>
                 <input
@@ -314,7 +394,6 @@ export function LobbyView({
               </div>
             )}
 
-            {/* Parsed Deck Summary */}
             {deckSummary ? (
               <div className="border-2 border-[#2f5668] bg-[#0c1b22] p-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -333,7 +412,11 @@ export function LobbyView({
                         key={t.name}
                         className="flex items-center justify-between py-1.5 text-xs"
                       >
-                        <span className={ok ? 'text-[#d4e7ec] truncate pr-3' : 'text-[#6c8a96] truncate pr-3'}>
+                        <span
+                          className={
+                            ok ? 'text-[#d4e7ec] truncate pr-3' : 'text-[#6c8a96] truncate pr-3'
+                          }
+                        >
                           {t.name}
                         </span>
                         <span
